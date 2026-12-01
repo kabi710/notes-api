@@ -1,0 +1,28 @@
+# Secrets and local settings
+.env
+.env.*
+
+# Version control and editor files
+.git
+.gitignore
+.gitattributes
+.vscode
+.idea
+
+# Python virtual environment and caches
+.venv
+**/__pycache__
+.pytest_cache
+.ruff_cache
+
+# Things the running app does not need
+tests
+docs
+*.md
+pyproject.toml
+requirements-dev.txt
+
+# Docker files themselves
+Dockerfile*
+.dockerignore
+docker-compose*.yml
