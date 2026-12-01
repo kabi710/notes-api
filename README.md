@@ -4,7 +4,7 @@ A small Flask + PostgreSQL notes API used to practise containerization (Docker),
 automated testing, and CI pipelines.
 
 ## Status
-Phase 3 of 9: unit tests and linting in place. Docker and CI coming.
+Phase 4 of 9: app runs in a Docker container. Compose and CI coming.
 
 ## API
 | Endpoint | Purpose |
@@ -35,3 +35,24 @@ covered later by a smoke test in CI.
 
 ## Configuration
 All settings come from environment variables (see .env.example). Secrets are never committed.
+
+## Run with Docker
+Build the image:
+
+    docker build -t notes-api:local .
+
+Run PostgreSQL and the app on a shared network (replace <password> with your .env value):
+
+    docker network create notes-net
+    docker run -d --name notes-db --network notes-net -e POSTGRES_USER=notes_user -e POSTGRES_PASSWORD=<password> -e POSTGRES_DB=notes postgres:16-alpine
+    docker run -d --name notes-api --network notes-net --env-file .env -e DB_HOST=notes-db -e DB_PORT=5432 -p 127.0.0.1:8000:8000 notes-api:local
+
+Check it: `curl http://127.0.0.1:8000/ready`
+
+### Image design choices
+- Slim base image (python:3.12-slim) for a smaller image and fewer packages to attack
+- Dependencies installed before code is copied, so code changes reuse the cached layer
+- Runs as a non-root user (uid 10001)
+- Production server (gunicorn), not Flask's dev server
+- HEALTHCHECK uses /health (liveness), not /ready, so a database outage does not mark a working app unhealthy
+- No secrets in the image: settings are passed at run time; .dockerignore keeps .env out
