@@ -16,3 +16,7 @@ __pycache__/
 .vscode/
 .idea/
 Thumbs.db
+
+# Local database backups (contain real data)
+backups/
+*.sql

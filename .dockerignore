@@ -26,3 +26,7 @@ requirements-dev.txt
 Dockerfile*
 .dockerignore
 docker-compose*.yml
+
+# Local database backups
+backups
+*.sql
