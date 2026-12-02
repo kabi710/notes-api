@@ -1,58 +1,148 @@
 # notes-api
 
-A small Flask + PostgreSQL notes API used to practise containerization (Docker),
-automated testing, and CI pipelines.
+A small Flask + PostgreSQL notes API used to practise Docker containerization, automated testing, CI/CD, and infrastructure reliability.
 
 ## Status
-Phase 4 of 9: app runs in a Docker container. Compose and CI coming.
+
+**Phase 5 of 9 completed:** Docker Compose stack with persistent PostgreSQL storage, health checks, automated restarts, and backup/recovery testing. CI coming next.
 
 ## API
+
 | Endpoint | Purpose |
 |---|---|
-| GET /health | Liveness: is the app running? |
-| GET /ready | Readiness: can the app reach PostgreSQL? |
-| POST /notes | Create a note: {"body": "text"} |
-| GET /notes | List the 100 newest notes |
+| `GET /health` | Liveness: Is the Flask application running? |
+| `GET /ready` | Readiness: Can Flask reach PostgreSQL? |
+| `POST /notes` | Create a note using `{"body": "text"}` |
+| `GET /notes` | Retrieve the 100 newest notes |
 
-## Run locally (Windows PowerShell)
-1. Python 3.12: py -3.12 -m venv .venv ; .\.venv\Scripts\Activate.ps1
-2. pip install -r requirements-dev.txt
-3. Copy .env.example to .env and set a strong DB_PASSWORD
-4. Start PostgreSQL: docker run -d --name notes-db -e POSTGRES_USER=notes_user
-   -e POSTGRES_PASSWORD=<same password> -e POSTGRES_DB=notes -p 127.0.0.1:5432:5432 postgres:16-alpine
-5. flask --app notes_api run
+## Run with Docker Compose
 
-## Testing and code quality
-Run these from the repo root with the venv active (no database needed):
+**Requirements:** Docker Desktop with Docker Compose.
 
-    pytest                    # 22 unit tests; database layer is mocked
-    ruff check .              # lint, including security rules
-    ruff format --check .     # formatting check
+1. Copy `.env.example` to `.env` and configure a strong `DB_PASSWORD`.
 
-Tests run in isolation: a fixture blocks any real database connection. Unit tests
-verify application logic and failure handling; SQL against real PostgreSQL is
-covered later by a smoke test in CI.
+2. Build and start the application and database:
 
-## Configuration
-All settings come from environment variables (see .env.example). Secrets are never committed.
+   ```powershell
+   docker compose up -d --build
+   ```
 
-## Run with Docker
-Build the image:
+3. Check that both containers are healthy:
 
-    docker build -t notes-api:local .
+   ```powershell
+   docker compose ps
+   curl.exe http://127.0.0.1:8000/ready
+   ```
 
-Run PostgreSQL and the app on a shared network (replace <password> with your .env value):
+4. Stop and remove the containers while preserving database data:
 
-    docker network create notes-net
-    docker run -d --name notes-db --network notes-net -e POSTGRES_USER=notes_user -e POSTGRES_PASSWORD=<password> -e POSTGRES_DB=notes postgres:16-alpine
-    docker run -d --name notes-api --network notes-net --env-file .env -e DB_HOST=notes-db -e DB_PORT=5432 -p 127.0.0.1:8000:8000 notes-api:local
+   ```powershell
+   docker compose down
+   ```
 
-Check it: `curl http://127.0.0.1:8000/ready`
+**Warning:** `docker compose down -v` also deletes the database volume. Always create and verify a backup before using it.
 
-### Image design choices
-- Slim base image (python:3.12-slim) for a smaller image and fewer packages to attack
-- Dependencies installed before code is copied, so code changes reuse the cached layer
-- Runs as a non-root user (uid 10001)
-- Production server (gunicorn), not Flask's dev server
-- HEALTHCHECK uses /health (liveness), not /ready, so a database outage does not mark a working app unhealthy
-- No secrets in the image: settings are passed at run time; .dockerignore keeps .env out
+## Testing and Code Quality
+
+Run from the repository root with the Python virtual environment activated:
+
+```powershell
+pytest
+ruff check .
+ruff format --check .
+```
+
+- **pytest:** 22 automated tests covering API behavior, input validation, configuration, and failure handling.
+- **Ruff linting:** Detects potential coding mistakes and security issues.
+- **Ruff formatting:** Enforces consistent Python code formatting.
+
+Unit tests use mocked database functions and do not require PostgreSQL to be running.
+
+Integration testing with real PostgreSQL will be added to CI in a later phase.
+
+## Docker Image Design
+
+- **Slim base image:** `python:3.12-slim` reduces image size.
+- **Layer caching:** Dependencies are installed before application code is copied, speeding up rebuilds.
+- **Non-root execution:** Gunicorn runs as `appuser` (UID 10001) with restricted permissions.
+- **Production server:** Gunicorn replaces Flask's development server.
+- **Health check:** Uses `/health` rather than `/ready`, so a database outage does not incorrectly mark a functioning application as unhealthy.
+- **Secret protection:** `.dockerignore` excludes sensitive files, and environment variables provide runtime configuration.
+
+## Docker Compose Design
+
+- **Two services:** `app` (Flask) and `db` (PostgreSQL).
+- **Automatic networking:** Flask connects to PostgreSQL using the service name `db`.
+- **Persistent storage:** A named volume (`pgdata`) preserves database files when containers are removed.
+- **Startup ordering:** `depends_on` with `service_healthy` waits for PostgreSQL to become healthy before starting Flask.
+- **Network security:** Flask is accessible through `127.0.0.1:8000`. PostgreSQL's port is not published to the host.
+- **Restart policy:** `restart: unless-stopped` restarts containers when their main processes unexpectedly exit, but does not restart unhealthy containers that are still running.
+- **Configuration security:** Database credentials come from the Git-ignored `.env` file. Compose refuses to start if `DB_PASSWORD` is missing.
+
+## Database Backup and Restore
+
+### Create a backup
+
+```powershell
+docker compose exec db sh -c "pg_dump -U notes_user -d notes --clean --if-exists --no-owner -f /tmp/backup.sql"
+docker compose cp db:/tmp/backup.sql ./backups/backup.sql
+```
+
+### Restore a backup
+
+```powershell
+docker compose cp ./backups/backup.sql db:/tmp/restore.sql
+docker compose exec db psql -U notes_user -d notes -v ON_ERROR_STOP=1 -f /tmp/restore.sql
+```
+
+Backups are excluded from Git using `.gitignore` because they may contain sensitive data.
+
+**Recovery experiment:** Verified that database records survive `docker compose down`. Then deliberately removed the named volume using `docker compose down -v` and successfully restored the database from a backup.
+
+## Run Locally Without Docker Compose (Windows PowerShell)
+
+For development and testing:
+
+1. Create and activate a Python 3.12 virtual environment:
+
+   ```powershell
+   py -3.12 -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   ```
+
+2. Install development dependencies:
+
+   ```powershell
+   pip install -r requirements-dev.txt
+   ```
+
+3. Copy `.env.example` to `.env` and configure the database settings.
+
+4. Start a local PostgreSQL instance, with port 5432 available to Windows.
+
+5. Run Flask:
+
+   ```powershell
+   flask --app notes_api run
+   ```
+
+The recommended workflow is Docker Compose because it automatically manages both services.
+
+## Configuration and Security
+
+Application settings are provided through environment variables. See `.env.example` for the available settings.
+
+- Real passwords are never committed to Git.
+- `.env` and database backups are excluded using `.gitignore`.
+- `.dockerignore` prevents unnecessary or sensitive files from entering the Docker build context.
+- The Flask container runs as a non-root user.
+- PostgreSQL is accessible only through the private Compose network.
+
+## Future Improvements
+
+- Automated CI checks using GitHub Actions.
+- Integration and smoke testing with real PostgreSQL.
+- Automated Docker image builds and publishing.
+- Stronger secrets management using Docker Compose secrets or a dedicated secrets manager.
+- More comprehensive dependency locking and image version pinning.
+- Monitoring and deployment automation.
