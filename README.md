@@ -1,10 +1,12 @@
 # notes-api
 
-A small Flask + PostgreSQL notes API used to practise Docker containerization, automated testing, CI/CD, and infrastructure reliability.
+![CI](https://github.com/kabi710/notes-api/actions/workflows/ci.yml/badge.svg?branch=main)
+
+A small Flask + PostgreSQL notes API used to practise Docker containerization, automated testing, CI pipelines, and infrastructure reliability.
 
 ## Status
 
-**Phase 5 of 9 completed:** Docker Compose stack with persistent PostgreSQL storage, health checks, automated restarts, and backup/recovery testing. CI coming next.
+**Phase 6 of 9:** GitHub Actions CI automatically runs linting, formatting checks, and unit tests on pull requests and pushes to `main`. Docker image builds, smoke testing, and publishing are coming next.
 
 ## API
 
@@ -60,6 +62,41 @@ Unit tests use mocked database functions and do not require PostgreSQL to be run
 
 Integration testing with real PostgreSQL will be added to CI in a later phase.
 
+## Continuous Integration
+
+GitHub Actions automatically runs on every pull request and every push to `main`.
+
+| Job | Commands |
+|---|---|
+| **Lint and format** | `ruff check .`, `ruff format --check .` |
+| **Unit tests** | `pytest -v` |
+
+### CI Design Choices
+
+- **Consistent checks:** CI runs the same commands as the local pre-push routine, making failures easier to reproduce and troubleshoot.
+- **Parallel execution:** Both jobs run simultaneously on separate, fresh Ubuntu runners using Python 3.12.
+- **Pinned dependencies:** Development tool versions are specified in `requirements-dev.txt` for consistent testing.
+- **Least privilege:** `permissions: contents: read` restricts the workflow's GitHub token to read-only repository access.
+- **Timeouts:** Jobs are limited to 10 minutes to prevent indefinite execution.
+- **Concurrency control:** Older runs for the same branch are cancelled when newer runs start.
+- **Dependency caching:** pip downloads are cached between runs to reduce installation time.
+- **Branch protection:** Changes to `main` require a pull request and successful lint and unit test checks before merging.
+
+### CI Reliability Experiment
+
+To verify that the pipeline detects failures, I deliberately introduced two mistakes:
+
+1. Added an unused Python import, causing Ruff linting to fail.
+2. Changed an API response status from `201` to `200`, causing pytest tests to fail.
+
+GitHub Actions correctly reported both failures.
+
+Branch protection prevented the broken pull request from being merged into `main`. A direct push to `main` was also rejected.
+
+I then used `git revert` to restore the working code and confirmed that both CI jobs passed again.
+
+**Scope:** This phase implements Continuous Integration (automated code checks), not Continuous Deployment. Docker image builds, integration smoke tests, and image publishing are planned for Phase 7.
+
 ## Docker Image Design
 
 - **Slim base image:** `python:3.12-slim` reduces image size.
@@ -81,14 +118,14 @@ Integration testing with real PostgreSQL will be added to CI in a later phase.
 
 ## Database Backup and Restore
 
-### Create a backup
+### Create a Backup
 
 ```powershell
 docker compose exec db sh -c "pg_dump -U notes_user -d notes --clean --if-exists --no-owner -f /tmp/backup.sql"
 docker compose cp db:/tmp/backup.sql ./backups/backup.sql
 ```
 
-### Restore a backup
+### Restore a Backup
 
 ```powershell
 docker compose cp ./backups/backup.sql db:/tmp/restore.sql
@@ -137,12 +174,13 @@ Application settings are provided through environment variables. See `.env.examp
 - `.dockerignore` prevents unnecessary or sensitive files from entering the Docker build context.
 - The Flask container runs as a non-root user.
 - PostgreSQL is accessible only through the private Compose network.
+- GitHub Actions uses read-only permissions and does not require database secrets for unit testing.
+- Branch protection requires successful CI checks before merging into `main`.
 
 ## Future Improvements
 
-- Automated CI checks using GitHub Actions.
+- Automated Docker image builds and publishing through GitHub Actions.
 - Integration and smoke testing with real PostgreSQL.
-- Automated Docker image builds and publishing.
 - Stronger secrets management using Docker Compose secrets or a dedicated secrets manager.
 - More comprehensive dependency locking and image version pinning.
 - Monitoring and deployment automation.
