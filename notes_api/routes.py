@@ -1,5 +1,4 @@
 import psycopg
-import os
 from flask import Blueprint, current_app, jsonify, request
 
 from . import db
@@ -44,7 +43,7 @@ def create_note():
         current_app.logger.exception("Failed to save note")
         return jsonify(error="Database unavailable"), 503
 
-    return jsonify(note), 200
+    return jsonify(note), 201
 
 
 @bp.get("/notes")
