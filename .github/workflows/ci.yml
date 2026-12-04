@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: Check out the code
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -52,6 +54,8 @@ jobs:
     steps:
       - name: Check out the code
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -72,3 +76,89 @@ jobs:
 
       - name: Run unit tests
         run: pytest -v
+
+  docker:
+    name: Build and smoke test
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Show Docker versions
+        run: |
+          docker version --format '{{.Server.Version}}'
+          docker compose version
+
+      - name: Make a throwaway database password
+        run: |
+          pw="$(openssl rand -hex 16)"
+          echo "::add-mask::$pw"
+          echo "DB_PASSWORD=$pw" >> "$GITHUB_ENV"
+
+      - name: Build the image
+        run: |
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=${{ github.sha }}" \
+            --tag notes-api:local \
+            .
+
+      - name: Start the stack and wait until it is healthy
+        run: docker compose up -d --no-build --wait --wait-timeout 120
+
+      - name: Smoke test the running stack
+        run: |
+          set -euo pipefail
+          BASE=http://127.0.0.1:8000
+          MARKER="smoke-test-${GITHUB_RUN_ID}"
+          CURL="curl --fail --silent --show-error --retry 5 --retry-delay 2 --retry-connrefused"
+
+          echo "--- /health";  $CURL "$BASE/health";  echo
+          echo "--- /ready";   $CURL "$BASE/ready";   echo
+          echo "--- POST /notes"
+          $CURL -X POST -H "Content-Type: application/json" -d "{\"body\":\"${MARKER}\"}" "$BASE/notes"; echo
+          echo "--- GET /notes"
+          BODY="$($CURL "$BASE/notes")"
+          echo "$BODY"
+          echo "$BODY" | grep -q "$MARKER"
+          echo "Smoke test passed"
+
+      - name: Check the app container runs as non-root
+        run: |
+          APP_UID="$(docker compose exec -T app id -u)"
+          echo "App runs as uid $APP_UID"
+          test "$APP_UID" = "10001"
+
+      - name: Show container status and logs if something failed
+        if: failure()
+        run: |
+          docker compose ps
+          docker compose logs --no-color --tail 100
+
+      - name: Log in to Docker Hub (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Tag and push the tested image (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          IMAGE: ${{ vars.DOCKERHUB_USERNAME }}/notes-api
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA::7}"
+          docker tag notes-api:local "$IMAGE:sha-$SHORT_SHA"
+          docker tag notes-api:local "$IMAGE:latest"
+          docker push "$IMAGE:sha-$SHORT_SHA"
+          docker push "$IMAGE:latest"
+          {
+            echo "### Published images"
+            echo "- \`$IMAGE:sha-$SHORT_SHA\`"
+            echo "- \`$IMAGE:latest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
