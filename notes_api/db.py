@@ -33,7 +33,7 @@ def add_note(config, body):
     with _connect(config) as conn:
         conn.execute(CREATE_TABLE_SQL)
         row = conn.execute(
-            "INSERT INTO notes (body) VALUES (%s) RETURNING id, body, created_at",
+            "INSERT INTO notez (body) VALUES (%s) RETURNING id, body, created_at",
             (body,),
         ).fetchone()
     return _row_to_dict(row)
