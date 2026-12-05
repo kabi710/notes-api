@@ -179,8 +179,8 @@ Application settings are provided through environment variables. See `.env.examp
 
 ## Future Improvements
 
-- Automated Docker image builds and publishing through GitHub Actions.
-- Integration and smoke testing with real PostgreSQL.
-- Stronger secrets management using Docker Compose secrets or a dedicated secrets manager.
-- More comprehensive dependency locking and image version pinning.
-- Monitoring and deployment automation.
+- Automated Docker image builds and publishing through GitHub Actions
+- Integration and smoke testing with real PostgreSQL
+- Stronger secrets management using Docker Compose secrets or a dedicated secrets manager
+- More comprehensive dependency locking and image version pinning
+- Monitoring and deployment automation
