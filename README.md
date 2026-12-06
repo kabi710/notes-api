@@ -289,6 +289,12 @@ Full documentation: [Failure Experiments](docs/failure-experiments.md).
 
 *Database stop and freeze experiments showing HTTP responses, timing, and recovery.*
 
+### Fresh Clone Test
+
+![Fresh clone test](docs/screenshots/phase9-fresh-clone.png)
+
+*A fresh clone was built and started successfully in approximately 24.8 seconds, excluding cloning and configuration time.*
+
 ## Published Docker Image
 
 The Docker image is publicly available:
