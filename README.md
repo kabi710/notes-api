@@ -1,221 +1,373 @@
 # notes-api
 
+A Flask + PostgreSQL notes API built as a **DevOps/Cloud/SRE portfolio project**.
+
+The application is intentionally simple. The focus is on the engineering around it: Docker containerization, automated testing, CI/CD, image publishing, supply-chain security, runtime hardening, and measured failure experiments.
+
 [![CI](https://github.com/kabi710/notes-api/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kabi710/notes-api/actions/workflows/ci.yml)
 
-A small Flask + PostgreSQL notes API used to practise Docker containerization, automated testing, CI pipelines, security hardening, and infrastructure reliability.
+**Docker image:** [kabi710/notes-api on Docker Hub](https://hub.docker.com/r/kabi710/notes-api)
 
-## Status
+## What This Project Demonstrates
 
-**Phase 8 of 9:** Security and reliability hardening done. Portfolio packaging next.
+| Area | Implementation | Evidence |
+|---|---|---|
+| Containers | Flask + Gunicorn, non-root user, Docker health checks | `Dockerfile` |
+| Docker Compose | Flask + PostgreSQL, persistent volume, health-gated startup | `docker-compose.yml` |
+| Testing | 26 unit tests and smoke testing against real PostgreSQL | `tests/` |
+| CI/CD | Four GitHub Actions jobs, branch protection, tested-image publishing | `.github/workflows/ci.yml` |
+| Supply-chain security | SHA-pinned Actions, Dependabot, secret scanning, Trivy | `.github/` |
+| Runtime security | Read-only filesystem, dropped Linux capabilities, JSON logs | `docker-compose.yml` |
+| Reliability | Database failure experiments, crash loops, graceful shutdown | `docs/failure-experiments.md` |
 
-## API
+## Architecture
 
-| Endpoint | Purpose |
-|---|---|
-| `GET /health` | Liveness: Is the Flask application running? |
-| `GET /ready` | Readiness: Can Flask reach PostgreSQL? |
-| `POST /notes` | Create a note using `{"body": "text"}` |
-| `GET /notes` | Retrieve the 100 newest notes |
+```mermaid
+flowchart LR
+    user["Developer<br/>(curl or browser)"] -->|"127.0.0.1:8000"| app
+    subgraph compose["Docker Compose stack"]
+        app["Flask + Gunicorn<br/>Non-root container"]
+        db[("PostgreSQL 16")]
+        vol[("Persistent volume<br/>pgdata")]
+        app -->|"db:5432"| db
+        db --- vol
+    end
+```
 
-## Run with Docker Compose
+Both services run on one machine using Docker Compose. PostgreSQL is accessible only through the private Docker network.
 
-**Requirements:** Docker Desktop with Docker Compose.
+For request flows, CI/CD diagrams, security layers, and design trade-offs, see [Architecture Documentation](docs/architecture.md).
 
-1. Copy `.env.example` to `.env` and configure a strong `DB_PASSWORD`.
+## Quick Start
 
-2. Build and start the application and database:
+**Requirements:** Git and Docker Desktop with Docker Compose.
 
-   ```powershell
-   docker compose up -d --build --wait
-   ```
+No local Python installation is needed to run the application in Docker.
 
-3. Check that both containers are healthy:
+### 1. Clone the repository
 
-   ```powershell
-   docker compose ps
-   curl.exe http://127.0.0.1:8000/ready
-   ```
+```powershell
+git clone https://github.com/kabi710/notes-api.git
+cd notes-api
+```
 
-4. Stop and remove the containers while preserving database data:
+### 2. Configure the environment
 
-   ```powershell
-   docker compose down
-   ```
+```powershell
+Copy-Item .env.example .env
+notepad .env
+```
 
-**Warning:** `docker compose down -v` also deletes the database volume. Always create and verify a backup before using it.
+Set a strong `DB_PASSWORD` in `.env` and save the file.
+
+The `.env` file is excluded from Git to protect credentials.
+
+### 3. Start the application
+
+```powershell
+docker compose up -d --build --wait
+```
+
+Docker Compose builds the Flask image, starts PostgreSQL, and waits for both containers to become healthy.
+
+### 4. Test the API
+
+Check database readiness:
+
+```powershell
+curl.exe http://127.0.0.1:8000/ready
+```
+
+Expected:
+
+```json
+{"status":"ready"}
+```
+
+Create a note:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/notes -ContentType "application/json" -Body '{"body":"hello"}'
+```
+
+Retrieve notes:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/notes
+```
+
+### 5. Stop the application
+
+```powershell
+docker compose down
+```
+
+This removes the containers while preserving the PostgreSQL database volume.
+
+**Warning:** `docker compose down -v` also deletes the database volume. Do not use it unless you intentionally want to delete the stored data and have verified a backup.
+
+## API Endpoints
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/health` | Liveness: checks whether Flask is running |
+| GET | `/ready` | Readiness: checks PostgreSQL connectivity |
+| POST | `/notes` | Creates a note using `{"body":"text"}` |
+| GET | `/notes` | Retrieves the 100 newest notes |
+
+The API returns generic error messages to clients while detailed exceptions are recorded in server logs.
 
 ## Testing and Code Quality
 
-Run from the repository root with the Python virtual environment activated:
+The project includes **26 automated unit tests** covering API behavior, input validation, configuration, error handling, and JSON logging.
+
+Run locally using Python 3.12:
 
 ```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+
 pytest
 ruff check .
 ruff format --check .
 ```
 
-- **pytest:** 26 automated unit tests covering API behavior, input validation, configuration, failure handling, and JSON logging.
-- **Ruff linting:** Detects potential coding mistakes and enforces code-quality rules.
-- **Ruff formatting:** Enforces consistent Python code formatting.
+- **pytest:** Verifies application behavior.
+- **Ruff linting:** Detects coding mistakes and enforces code-quality rules.
+- **Ruff formatting:** Checks consistent Python formatting.
 
-Unit tests use mocked database functions and do not require PostgreSQL to be running. Real PostgreSQL integration is verified through CI smoke testing.
+Unit tests mock database operations for speed and isolation. GitHub Actions additionally performs smoke testing against a real PostgreSQL container.
 
-## Continuous Integration and Image Publishing
+## CI/CD Pipeline
 
-GitHub Actions automatically runs on every pull request and every push to `main`.
+GitHub Actions runs automatically on pull requests and pushes to `main`.
 
-**Pipeline:** Lint + Unit Tests → Docker Build and Smoke Test + Vulnerability Scan → Publish to Docker Hub (`main` only).
+The pipeline contains four jobs:
 
-| Job | What it does |
+| Job | Responsibility |
 |---|---|
-| **Lint and format** | Runs `ruff check .` and `ruff format --check .` |
-| **Unit tests** | Runs `pytest -v` with a mocked database |
-| **Build and smoke test** | Builds the Docker image, starts Flask and real PostgreSQL, waits for healthy containers, tests API endpoints, and verifies non-root execution |
-| **Image vulnerability scan** | Independently builds the image and runs Trivy to report known HIGH/CRITICAL vulnerabilities with available fixes |
-| **Publish (within Docker job)** | On pushes to `main` only, tags the smoke-tested image with its commit SHA and `latest`, then uploads it to Docker Hub |
+| Lint and format | Runs Ruff lint and formatting checks |
+| Unit tests | Executes the 26 Python tests |
+| Build and smoke test | Builds the image, starts Flask and PostgreSQL, verifies API operations and non-root execution |
+| Image vulnerability scan | Independently builds and scans the image using Trivy |
 
-### CI Design Choices
+### Pipeline Design
 
-- **Quality gates:** Docker build and scan jobs start only after lint and unit tests pass using `needs: [lint, test]`.
-- **Parallel execution:** Lint and unit tests run simultaneously; Docker and scan jobs run independently on separate Ubuntu runners.
-- **Consistent environments:** CI uses Python 3.12 and pinned development dependencies.
-- **Smoke testing:** Tests `/health`, `/ready`, `POST /notes`, and `GET /notes` against real PostgreSQL.
-- **Build once, test what you ship:** The Docker job builds, smoke-tests, and publishes the same image without rebuilding it.
-- **Commit traceability:** Every published image includes the source repository and exact Git commit in its metadata labels.
-- **Protected publishing:** Pull requests never publish. Docker Hub login and push steps run only on pushes to `main`.
-- **Secret protection:** Docker Hub credentials are stored in GitHub Secrets, with Repo Read & Write permissions and an expiration date.
-- **Least privilege:** GitHub Actions uses `permissions: contents: read` and `persist-credentials: false`.
-- **Supply-chain security:** GitHub Actions are pinned to verified full commit SHAs, with repository-level SHA enforcement.
-- **Efficiency:** Jobs have timeouts, superseded PR runs are cancelled, and pip dependencies are cached.
-- **Branch protection:** Changes to `main` require a pull request and the three required CI checks to pass.
+- Lint and unit tests run in parallel.
+- Docker build and scan jobs require lint and tests to pass.
+- The Docker job builds the image once, smoke-tests it, and publishes that same image.
+- Pull requests never publish Docker images.
+- Pushes to `main` publish `latest` and a commit-SHA-based tag.
+- The Trivy scanner runs separately without Docker Hub credentials.
+- Three required CI checks and branch protection guard merges into `main`.
 
-### CI Reliability Experiments
+**Core principle: Test what you ship.**
 
-**Phase 6 — Lint and unit test failures**
+The exact Docker image that passes the smoke test is the one published to Docker Hub.
 
-Deliberately introduced an unused Python import and changed an HTTP response status from `201` to `200`.
+### CI Failure Experiments
 
-Ruff and pytest detected the errors, and branch protection blocked the pull request.
+The project deliberately tested several CI failure scenarios:
 
-**Phase 7 — Real database failure**
+- **Lint failure:** Ruff detected an unused Python import.
+- **Unit test failure:** pytest detected an incorrect HTTP response status.
+- **SQL bug:** Unit tests passed, but the real PostgreSQL smoke test caught an invalid SQL table name.
+- **SHA enforcement:** GitHub rejected an Action referenced by a version tag instead of a full commit SHA.
 
-Deliberately changed `INSERT INTO notes` to `INSERT INTO notez`.
+These experiments demonstrated that different checks catch different categories of problems.
 
-- Ruff passed.
-- All 22 mocked unit tests passed at the time.
-- The smoke test failed because the `notez` table did not exist in PostgreSQL.
-- Branch protection prevented the broken PR from being merged.
+## Measured Results
 
-**Phase 8 — SHA pinning enforcement**
+Measurements taken on a Windows PC on **December 6, 2026**, using Docker Engine **29.9.3**.
 
-Deliberately replaced a pinned GitHub Action with an unpinned version tag.
+| Metric | Measured result |
+|---|---|
+| Unit tests | **26 passed** |
+| Docker image size | **206 MB** |
+| Latest `main` CI run | **59 seconds** |
+| Database stopped — `/ready` | HTTP 503 after **8.025 seconds** |
+| Database frozen — `/ready` | HTTP 503 after **3.017 seconds** |
+| Database recovery | `/ready` successful within **0.7 seconds** of starting the recovery measurement |
+| Application restarts during database outage | **0** |
+| Crash-loop experiment | **7 restarts** observed |
+| Graceful shutdown | **1.02 seconds** |
+| Required CI checks | **3** |
+| Distinct GitHub Actions pinned to SHA | **4** |
 
-GitHub rejected the workflow because the action was not pinned to a full-length commit SHA. The experiment PR was closed without merging.
+The 0.7-second recovery measurement includes starting PostgreSQL and checking `/ready`. It is not an isolated measurement of PostgreSQL's internal startup time.
 
-These experiments demonstrate why automated testing, integration checks, branch protection, and supply-chain controls are important.
+The stopped-database response took longer than expected, which remains a documented area for improvement.
 
-### Known Limitations
-
-- **No automatic deployment:** CI publishes Docker images but does not deploy them to a cloud server.
-- **Repository-level secret:** The Docker Hub token is stored as a repository secret rather than a restricted GitHub Environment secret.
-- **Informational scanning:** Trivy reports vulnerabilities but does not automatically block publishing or fix them.
-- **Single architecture:** Docker images are built for `linux/amd64` only.
-- **No shared Docker build cache:** Fresh CI runners rebuild the Docker image each time.
-- **No automated monitoring:** Runtime metrics and alerting have not yet been implemented.
+Detailed experiment results: [Failure Experiments](docs/failure-experiments.md).
 
 ## Security and Reliability
 
-### Supply Chain Security
+### Supply-Chain Security
 
-- **SHA pinning:** Every GitHub Action is pinned to a full commit SHA, and repository settings enforce this requirement.
-- **Dependabot:** Checks weekly for updates to GitHub Actions, Python dependencies, and the Dockerfile base image. Proposed updates are reviewed through PRs and tested by CI.
-- **Trivy vulnerability scanning:** Runs in a separate GitHub Actions job without Docker Hub credentials. Scanning is informational and does not block publishing.
-- **Secret scanning:** GitHub Secret Protection and push protection are enabled to detect and help prevent accidental credential exposure.
-- **Secrets audit:** Git-tracked files, commit history, Docker image metadata, and logs were inspected for accidentally exposed credentials.
+- Every GitHub Action is pinned to a verified full commit SHA.
+- Repository settings reject unpinned GitHub Actions.
+- Dependabot checks weekly for GitHub Actions, Python dependency, and Docker base-image updates.
+- Dependency updates are proposed through pull requests and tested by CI.
+- GitHub secret scanning and push protection are enabled.
+- Git history, Docker images, and logs were audited for accidental secret exposure.
+- Docker Hub credentials are stored in GitHub Secrets and are not provided to the separate vulnerability-scan job.
 
-**Scan findings (December 5, 2026):** Trivy reported 7 HIGH and 0 CRITICAL vulnerabilities involving OpenSSL and Zstandard-related packages. These findings are documented for further investigation and remediation.
+### Vulnerability Scanning
+
+Trivy scans Docker images for known security vulnerabilities.
+
+The scan on December 5, 2026, reported:
+
+- **7 HIGH vulnerabilities**
+- **0 CRITICAL vulnerabilities**
+
+The findings involved OpenSSL and Zstandard-related packages, with fixed versions identified.
+
+Scanning is informational: it reports vulnerabilities but does not automatically repair them or block publishing.
+
+Outstanding findings require further investigation and remediation before production deployment.
 
 ### Runtime Hardening
 
-The Flask container uses several security controls:
+The Flask container uses the following protections:
 
-- **Non-root execution:** Runs as `appuser` (UID 10001).
-- **Read-only filesystem:** Prevents modification of the container's root filesystem.
-- **Temporary storage:** `/tmp` uses a writable `tmpfs` mount.
-- **Dropped capabilities:** `cap_drop: ALL` removes unnecessary Linux capabilities.
-- **Privilege restrictions:** `no-new-privileges` prevents processes from gaining additional privileges through execution.
+- **Non-root user:** Runs as UID 10001.
+- **Read-only filesystem:** Prevents changes to the container's root filesystem.
+- **Writable `/tmp`:** Uses temporary in-memory storage for Gunicorn.
+- **`cap_drop: ALL`:** Removes Linux capabilities.
+- **`no-new-privileges`:** Prevents processes from gaining additional privileges through execution.
+- **Localhost binding:** Exposes Flask through `127.0.0.1:8000`, not the entire network.
 
-### Logging and Graceful Shutdown
+### Logging and Shutdown
 
-- **Structured JSON logs:** Each API request records its method, path, HTTP status, and response time.
-- **Standard output:** Logs are sent to stdout and collected by Docker.
-- **Gunicorn worker timeout:** Unresponsive workers are replaced after the configured 30-second timeout.
-- **Graceful shutdown:** Gunicorn allows up to 20 seconds for workers to finish during shutdown, while Docker allows 30 seconds before force-killing.
-- **Health checks:** `/health` checks application liveness, while `/ready` checks database connectivity.
+- API requests generate structured JSON logs containing HTTP method, path, status, and duration.
+- Logs are written to stdout and collected by Docker.
+- Gunicorn uses two workers with a 30-second worker timeout.
+- Gunicorn allows up to 20 seconds for graceful shutdown.
+- Docker allows 30 seconds before force-killing the container.
+- `/health` and `/ready` separate application liveness from database readiness.
 
-### Failure Experiments
+## Failure Experiments
 
-Tested four failure scenarios:
+Four failure scenarios were deliberately tested:
 
-| Experiment | Observed result |
+| Experiment | Result |
 |---|---|
-| PostgreSQL stopped | Flask remained alive; `/ready` returned 503 after approximately 8 seconds |
-| PostgreSQL frozen | `/ready` returned 503 after approximately 3 seconds |
-| Flask crash loop | Missing database configuration caused 7 restarts and exit code 3 |
-| Graceful shutdown | Gunicorn shut down normally in approximately 1.02 seconds |
+| Stop PostgreSQL | Flask remained alive; database-dependent endpoints returned HTTP 503 |
+| Freeze PostgreSQL | Requests timed out after approximately 3 seconds |
+| Start Flask without configuration | Docker repeatedly restarted the broken container |
+| Stop Flask normally | Gunicorn shut down gracefully in approximately 1 second |
 
-After restarting PostgreSQL, Flask recovered connectivity without restarting its container. The database retained all 7 notes.
+These tests demonstrated that restart policies cannot fix permanent configuration errors, database outages do not necessarily require restarting Flask, and graceful shutdown prevents abrupt termination during normal stopping.
 
-**Detailed measurements, findings, and limitations:** See [Failure Experiments](docs/failure-experiments.md).
+Full documentation: [Failure Experiments](docs/failure-experiments.md).
+
+## Evidence
+
+### Image Vulnerability Scan
+
+![Trivy vulnerability scan](docs/screenshots/phase8-image-scan.png)
+
+*Informational Trivy scan showing 7 HIGH and 0 CRITICAL findings.*
+
+### SHA Pinning Enforcement
+
+![GitHub Actions SHA enforcement](docs/screenshots/phase8-sha-pin-enforced.png)
+
+*GitHub rejects a workflow referencing an Action without a full commit SHA.*
+
+### Hardened Container
+
+![Hardened Docker container](docs/screenshots/phase8-hardened-container.png)
+
+*Read-only filesystem, dropped Linux capabilities, no privilege escalation, and JSON logging.*
+
+### Database Failure Experiments
+
+![Database failure experiments](docs/screenshots/phase8-failure-experiments.png)
+
+*Database stop and freeze experiments showing HTTP responses, timing, and recovery.*
+
+### Fresh Clone Test
+
+![Fresh clone test](docs/screenshots/phase9-fresh-clone.png)
+
+*A fresh clone was built and started successfully in approximately 24.8 seconds, excluding cloning and configuration time.*
 
 ## Published Docker Image
 
-**Docker Hub:** [kabi710/notes-api](https://hub.docker.com/r/kabi710/notes-api)
+The Docker image is publicly available:
+
+**[Docker Hub — kabi710/notes-api](https://hub.docker.com/r/kabi710/notes-api)**
 
 Available tags:
 
 - `latest` — Most recently published image from `main`.
-- `sha-<commit>` — Image associated with a specific Git commit.
+- `sha-<commit>` — Identifies the Git commit associated with the image.
 
-Download the latest image:
+Download:
 
 ```powershell
 docker pull kabi710/notes-api:latest
 ```
 
+The published image was independently tested in a fresh Docker Compose project without the original application source code.
+
+Verification included non-root execution, image metadata, absence of `.env` inside the image, PostgreSQL connectivity, and working API endpoints.
+
 For reproducible deployments, prefer a specific SHA tag or immutable image digest.
 
-### Published Image Verification
+## Key Design Decisions
 
-The published image was independently downloaded and tested in a separate Docker Compose project without the original application source code.
+| Decision | Reason |
+|---|---|
+| Docker Compose instead of Kubernetes | Two services on one machine do not require a cluster orchestrator |
+| Build once, test, then publish | Ensures the published image is the same image tested in CI |
+| Mocked unit tests plus real database smoke tests | Combines fast tests with realistic integration verification |
+| Separate `/health` and `/ready` | Database failures should not automatically trigger Flask restarts |
+| SHA-pinned Actions with Dependabot | Reduces exposure to moved tags while supporting controlled updates |
+| Separate informational Trivy job | Limits scanner access to credentials and avoids blocking CI on scanner findings |
+| Persistent PostgreSQL volume | Keeps database data independent of container lifecycle |
 
-Verified:
+For architecture diagrams and detailed trade-offs, see [Architecture Documentation](docs/architecture.md).
 
-- The image runs as a non-root user (UID 10001).
-- No `.env` file is packaged inside the application directory.
-- Image metadata identifies the source GitHub repository and commit.
-- Flask successfully connects to a fresh PostgreSQL database.
-- `/ready`, `POST /notes`, and `GET /notes` work correctly.
-- The original project's persistent PostgreSQL volume remains untouched.
+## Repository Layout
 
-## Docker Image Design
-
-- **Slim base image:** `python:3.12-slim` reduces image size.
-- **Layer caching:** Dependencies are installed before application code is copied to improve local rebuild performance.
-- **Non-root execution:** Gunicorn runs as `appuser` (UID 10001).
-- **Application server:** Gunicorn runs the Flask application with two workers.
-- **Health check:** Uses `/health` rather than `/ready`, keeping liveness separate from database readiness.
-- **Secret protection:** `.dockerignore` excludes sensitive files, and environment variables provide runtime configuration.
-
-## Docker Compose Design
-
-- **Two services:** `app` (Flask) and `db` (PostgreSQL).
-- **Automatic networking:** Flask connects to PostgreSQL using the service name `db`.
-- **Persistent storage:** A named volume (`pgdata`) preserves database files when containers are removed.
-- **Startup ordering:** `depends_on` with `service_healthy` waits for PostgreSQL readiness before starting Flask.
-- **Network security:** Flask is accessible through `127.0.0.1:8000`. PostgreSQL's port is not published to the host.
-- **Restart policy:** `restart: unless-stopped` restarts containers when their main processes unexpectedly exit, but does not restart unhealthy containers that are still running.
-- **Configuration security:** Database credentials come from the Git-ignored `.env` file. Compose refuses to start if `DB_PASSWORD` is missing.
+```text
+notes-api/
+├── .github/
+│   ├── workflows/
+│   │   └── ci.yml
+│   └── dependabot.yml
+├── notes_api/
+│   ├── __init__.py
+│   ├── config.py
+│   ├── db.py
+│   ├── logging_config.py
+│   └── routes.py
+├── tests/
+│   ├── conftest.py
+│   ├── test_config.py
+│   ├── test_logging.py
+│   └── test_routes.py
+├── docs/
+│   ├── architecture.md
+│   ├── failure-experiments.md
+│   ├── learning-notes/
+│   └── screenshots/
+├── Dockerfile
+├── docker-compose.yml
+├── requirements.txt
+├── requirements-dev.txt
+├── pyproject.toml
+├── .env.example
+├── .gitignore
+├── .dockerignore
+├── .gitattributes
+├── LICENSE
+└── README.md
+```
 
 ## Database Backup and Restore
 
@@ -233,59 +385,34 @@ docker compose cp ./backups/backup.sql db:/tmp/restore.sql
 docker compose exec db psql -U notes_user -d notes -v ON_ERROR_STOP=1 -f /tmp/restore.sql
 ```
 
-Backups are excluded from Git using `.gitignore` because they may contain sensitive data.
+Backups are excluded from Git because they may contain sensitive data.
 
-**Recovery experiment:** Verified that database records survive `docker compose down`. Then deliberately removed the named volume using `docker compose down -v` and successfully restored the database from a backup.
+A previous recovery experiment confirmed that database records survive normal container removal and can be restored from an SQL backup after intentional volume deletion.
 
-## Run Locally Without Docker Compose (Windows PowerShell)
+## Known Limitations
 
-For development and testing:
-
-1. Create and activate a Python 3.12 virtual environment:
-
-   ```powershell
-   py -3.12 -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   ```
-
-2. Install development dependencies:
-
-   ```powershell
-   pip install -r requirements-dev.txt
-   ```
-
-3. Copy `.env.example` to `.env` and configure the database settings.
-
-4. Start a local PostgreSQL instance, with port 5432 available to Windows.
-
-5. Run Flask:
-
-   ```powershell
-   flask --app notes_api run
-   ```
-
-The recommended workflow is Docker Compose because it automatically manages both services.
-
-## Configuration and Security
-
-Application settings are provided through environment variables. See `.env.example` for the available settings.
-
-- Real passwords and tokens are never intentionally committed to Git.
-- `.env` and database backups are excluded using `.gitignore`.
-- `.dockerignore` prevents unnecessary or sensitive files from entering the Docker build context.
-- The Flask container runs as a non-root user with restricted filesystem access and privileges.
-- PostgreSQL is accessible only through the private Compose network.
-- GitHub Actions uses read-only repository permissions.
-- Docker Hub publishing uses a restricted access token stored in GitHub Secrets.
-- Token rotation was tested successfully without interrupting image publishing.
-- Branch protection requires successful CI checks before merging into `main`.
+- **No cloud deployment:** The project runs locally using Docker Compose.
+- **Single PostgreSQL instance:** No replication or automatic failover.
+- **No monitoring:** Metrics, dashboards, and alerting have not been implemented.
+- **No connection pooling:** Database operations open new connections.
+- **No application-level retries:** Temporary database failures are not automatically retried.
+- **No TLS termination:** The local API is accessed over HTTP.
+- **Informational vulnerability scanning:** Known vulnerabilities are reported but do not block publishing.
+- **Limited dependency coverage:** Dependabot does not monitor the PostgreSQL image in `docker-compose.yml`.
+- **Docker Hub token scope:** The free-plan access token is not limited to a single Docker Hub repository.
+- **Single-machine orchestration:** No automatic cross-machine failover, autoscaling, or rolling deployments.
 
 ## Future Improvements
 
-- Review and remediate outstanding Trivy vulnerability findings.
-- Stronger GitHub Environment-based secret restrictions.
-- Docker build caching and multi-platform images.
-- Monitor PostgreSQL image updates not covered by the current Dependabot configuration.
-- Kubernetes deployment automation and rolling updates.
-- Terraform-based AWS infrastructure provisioning.
-- Monitoring and alerting with Prometheus and Grafana.
+- Review and remediate outstanding Trivy findings.
+- Deploy the application to AWS using Terraform.
+- Introduce a managed database and secrets manager.
+- Add Prometheus and Grafana monitoring and alerting.
+- Implement connection pooling and application-level retries.
+- Introduce Kubernetes for container orchestration and rolling deployments.
+- Add image signing and stronger deployment security controls.
+- Explore multi-platform image builds and improved CI build caching.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
