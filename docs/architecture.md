@@ -81,7 +81,7 @@ See `failure-experiments.md`. Short version:
 
 | Failure | Behaviour |
 |---|---|
-| Database stopped | `/health` stays 200. `/ready` and `/notes` return 503 fast. The app recovers without a restart. |
+| Database stopped | `/health` stays 200. `/ready` and `/notes` return 503 after approximately 8 seconds. The app recovers without a restart. |
 | Database frozen | The 3-second connect timeout turns a hang into a fast 503. |
 | App broken at start | A restart policy loops forever. CI smoke test catches this before publish. |
 | Stop request | Gunicorn finishes work within 20 s. Docker waits up to 30 s. |
